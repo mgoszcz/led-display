@@ -156,15 +156,24 @@ Current modules:
 
 - `text_display_engine.h` / `text_display_engine.c`
   - Text rendering / scrolling module.
-  - Builds a wider virtual text image from the 5x7 font.
-  - Uses an ESP timer and FreeRTOS task to scroll a 16x16 viewport.
-  - Accepts text config:
-    - text
-    - color
-    - speed
+  - Generates only the visible viewport from the 5x7 font; no full-text bitmap.
+  - Uses an ESP timer and FreeRTOS task with the configured display dimensions.
+  - Accepts a built `text_message_t`, copies its text and colored spans into owned buffers.
+  - Supports padded scrolling and continuous wrapping.
   - Owns its task/timer lifecycle through start/stop functions.
   - Renders through a callback supplied by `display_controller`.
   - Does not directly know HTTP or application endpoints.
+
+- `text_message_builder.h` / `text_message_builder.c`
+  - Shared synchronous builder used by `display_controller_display_text()`.
+  - Accepts segments containing text and color, concatenates their text, and computes offsets/lengths.
+  - Writes into arrays owned by the output `text_message_t`; no pointers to builder-local buffers escape.
+  - Validates pointers, nonempty segments, segment count, and aggregate text length before playback changes.
+  - HTTP and future internal producers use the same public segment-based config.
+
+- `text_config.h`
+  - Shared limits: 512 text bytes (excluding terminator) and 48 segments.
+  - HTTP JSON body limit is separately set to 8192 bytes; HTTP task stack is 8192 bytes.
 
 - `animation_display_engine.h` / `animation_display_engine.c`
   - Animation playback module.
@@ -500,9 +509,10 @@ Current behavior:
 ```
 
 - Text engine copies request text into its own static buffer.
-- Text engine builds a wider virtual image with left/right padding.
+- A shared builder prepares concatenated text and colored spans before changing playback mode.
+- Text engine generates only visible pixels, with optional left/right padding or continuous wrapping.
 - A timer notifies a FreeRTOS task.
-- The task copies a moving 16x16 viewport into the framebuffer and renders it.
+- The task renders a moving viewport matching the configured display dimensions.
 - New `/text` requests restart the previous text display.
 - Leaving text mode stops the text task/timer.
 
@@ -510,7 +520,7 @@ Current limitations:
 
 - ASCII-oriented 5x7 font only.
 - Text length is capped.
-- Color and speed are per text run, not dynamic during a run.
+- Colors are per segment; speed is per text run.
 - Text engine renders through a callback supplied by the display controller.
 
 ## 9. Display Controller - INITIAL VERSION DONE
@@ -632,9 +642,20 @@ Completed in this stage:
 
 Next steps for the ticker:
 
-1. Add colored text segments while preserving the existing single-color `/text` behavior. First demo: white symbols, green gains, and red losses using sample quotes on 32x16.
-2. Support longer messages as a bounded list of segments. Render only the visible portion of the scrolling text rather than growing a full-width pixel buffer.
-3. Build the ticker with sample quotes first. Then add user-selected symbols and a separate quote-fetching module that retains the last successful result during temporary API failures.
+Completed text prerequisites (verified on device):
+
+- Colored segments and backward-compatible single-text JSON input.
+- Viewport-only rendering and continuous scrolling, including text shorter than the viewport.
+- Shared builder invoked by the controller before stopping existing playback; no global fallback color.
+- Invalid argument/size errors propagate to HTTP 400; execution failures remain HTTP 500.
+- Increased limits: 512 text bytes, 48 segments, 8192-byte JSON body, 8192-byte HTTP task stack.
+- Hosted frontend updated to the new text limit with UTF-8 byte-length validation.
+- Maximum-size test payload: `tools/test-text-max.json`, 512 ASCII text bytes across 48 colored segments. Hardware test passed.
+- HTTP stack minimum free space measured at 4172 bytes during the test; diagnostic logging can remain at DEBUG level.
+- `POST /fill` displays a uniform RGB color and was tested for current measurements. Observed maximum was 2.3 A with current firmware brightness/pixel-power limits, not unrestricted hardware output.
+- TODO: add hosted frontend controls for `POST /fill` (color selection and an explicit fill command). The endpoint works, but has no UI yet.
+
+Next: fetch stock quotes from an external API and display them using the existing colored-segment/controller path, without calling the device's own HTTP API internally. Choose the provider, refresh policy, and user configuration in a separate design step. Retain the last successful data during temporary fetch failures.
 
 After the additional panels arrive:
 
@@ -685,6 +706,14 @@ These are known improvement areas. They are not all blockers for the next small 
 - `sdkconfig` may contain Wi-Fi credentials. It is ignored by git now; keep it that way unless credentials are removed.
 
 # Future Roadmap
+
+## Display Sleep (Deferred)
+
+- Start with software blanking: send a black frame while ESP32 and Wi-Fi remain active.
+- Coordinate sleep/wake in the display controller so text, animation, demo, and brightness updates cannot accidentally relight the display.
+- Define restoration/resume behavior for the previous content before implementation.
+- Later add scheduled hours with synchronized local time; manual and scheduled sleep should share the same operations.
+- Physical panel-power switching is optional later hardware work, not required for initial sleep.
 
 ## Display Size And Multi-Panel Layout
 
@@ -1064,7 +1093,7 @@ Current building blocks:
   - text
   - color
   - speed
-- Text engine builds a virtual image and scrolls a 16x16 viewport over it.
+- Shared builder converts text/color segments into owned text plus colored spans; engine generates only the visible viewport at the configured display size.
 
 Current endpoint:
 
@@ -1087,11 +1116,11 @@ Later, the endpoint should create an animation/state command rather than directl
 
 Future rich text direction:
 
-- Support multiple text segments with separate colors.
+- DONE: support multiple text segments with separate colors.
 - Useful for status displays such as stock/crypto quotes, where symbols and values may need different colors.
 - Prefer segment-level coloring over per-character coloring for the first richer format.
 
-Possible future payload:
+Supported segmented payload:
 
 ```json
 {
@@ -1109,11 +1138,11 @@ Possible future payload:
 }
 ```
 
-Possible internal direction:
+Current public segment type:
 
 ```c
 typedef struct {
-    char text[TEXT_SEGMENT_MAX_CHARS + 1];
+    const char *text;
     rgb_t color;
 } text_segment_t;
 ```

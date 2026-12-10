@@ -936,6 +936,11 @@ async function sendText() {
     return;
   }
 
+  if (new TextEncoder().encode(text).length > Number(textInput.maxLength)) {
+    setStatus(`Text exceeds the ${textInput.maxLength}-byte limit.`, "error");
+    return;
+  }
+
   try {
     const payload = {
       text,

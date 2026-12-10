@@ -16,9 +16,11 @@
 static bool s_display_setup_text_started = false;
 static const char *TAG = "MAIN";
 static const text_display_config_t display_ap_text = {
-    .color = ((rgb_t){0, 0, 255}),
-    .speed_ms = 100,
-    .text = "Connect to SSID: LED-display-Setup. open: http://192.168.4.1"
+    .segment_count = 1,
+    .segments = (text_segment_t[]) {
+        { .text="Connect to SSID: LED-display-Setup. open: http://192.168.4.1", .color = {255, 255, 255} }
+    },
+    .speed_ms = 100
 };
 
 static esp_err_t handle_frame_upload(const uint8_t *data, size_t len)
@@ -94,6 +96,10 @@ static esp_err_t wifi_display_ap(void) {
     return ESP_OK;
 }
 
+static esp_err_t color_fill_handler(rgb_t color) {
+    return display_controller_display_color(color);
+}
+
 void app_main(void)
 {
     const led_matrix_image_t *heart_image = NULL;
@@ -118,7 +124,8 @@ void app_main(void)
         wifi_connect_handler,
         wifi_get_status_handler,
         wifi_clear_data_handler,
-        wifi_switch_to_ap_handler
+        wifi_switch_to_ap_handler,
+        color_fill_handler
     ));
     ESP_ERROR_CHECK(esp_mdns_discovery_start());
     
@@ -128,12 +135,11 @@ void app_main(void)
     const led_matrix_image_t *demo_images[3] = {heart_image, lightning_image, smile_image};
 
     const text_segment_t segments[] = {
-        { .offset = 0, .length = 5, .color = {255, 255, 255} },
-        { .offset = 5, .length = 6, .color = {0, 255, 0} },
+        { .text="AAPL ", .color = {255, 255, 255} },
+        { .text=" +1.24%", .color = {0, 255, 0} },
     };
 
     const text_display_config_t config = {
-        .text = "AAPL +1.24%",
         .segments = segments,
         .segment_count = sizeof(segments) / sizeof(segments[0]),
         .speed_ms = 200,

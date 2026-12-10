@@ -6,9 +6,13 @@
 #include "cJSON.h"
 #include <stdio.h>
 #include "display_config.h"
+#include "text_config.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 
-#define TEXT_JSON_MAX_LEN 2048
+#define TEXT_JSON_MAX_LEN 8192
+#define COLOR_BODY_MAX_LEN 128
 
 static const char *TAG = "HTTP_SERVER_APP";
 static httpd_handle_t s_server = NULL;
@@ -22,12 +26,14 @@ static http_wifi_connect_handler_t s_wifi_connect_handler = NULL;
 static http_wifi_get_status_handler_t s_wifi_get_status_handler = NULL;
 static http_wifi_clear_handler_t s_wifi_clear_handler = NULL;
 static http_wifi_switch_to_ap_handler_t s_wifi_switch_to_ap_handler = NULL;
+static http_fill_color_handler_t s_fill_color_handler = NULL;
 static uint32_t s_frame_size_bytes;
 static uint16_t s_width;
 static uint16_t s_height;
 static uint8_t s_animation_upload_buffer[UPLOADED_ANIMATION_MAX_PIXELS * 3];
 static uint8_t s_frame_upload_buffer[DISPLAY_MAX_PIXELS * 3];
 static char s_text_json_buffer[TEXT_JSON_MAX_LEN + 1];
+static char s_fill_color_json_buffer[COLOR_BODY_MAX_LEN + 1];
 
 extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
@@ -260,8 +266,7 @@ static esp_err_t text_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }
 
-    char text[65] = {0};
-    text_segment_t segments[16];
+    text_segment_t segments[TEXT_MAX_SEGMENTS] = {0};
     size_t segments_count = 0;
 
     cJSON *text_json = cJSON_GetObjectItemCaseSensitive(root, "text");
@@ -272,15 +277,12 @@ static esp_err_t text_handler(httpd_req_t *req) {
             return ESP_FAIL;
         }
         size_t text_len = strlen(text_json->valuestring);
-        if (text_len > sizeof(text) - 1) {
+        if (text_len > TEXT_MAX_CHARS) {
             cJSON_Delete(root);
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Text exceeds limit of 64 characters");
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Text exceeds characters limit");
             return ESP_FAIL;
         }
-        memcpy(text, text_json->valuestring, text_len);
-        text[text_len] = '\0';
-        segments[0].offset = 0;
-        segments[0].length = text_len;
+        segments[0].text = text_json->valuestring;
         segments_count = 1;
     }
 
@@ -333,7 +335,7 @@ static esp_err_t text_handler(httpd_req_t *req) {
         };
     }
 
-    if (strlen(text) > 0) {
+    if (segments[0].text != NULL && strlen(segments[0].text) > 0) {
         segments[0].color = color;
     }
 
@@ -349,7 +351,7 @@ static esp_err_t text_handler(httpd_req_t *req) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "segments must be an array");
             return ESP_FAIL;
         }
-        if (cJSON_GetArraySize(segments_json) > 16) {
+        if (cJSON_GetArraySize(segments_json) > TEXT_MAX_SEGMENTS) {
             cJSON_Delete(root);
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Segments count exceeds limit");
             return ESP_FAIL;
@@ -360,7 +362,6 @@ static esp_err_t text_handler(httpd_req_t *req) {
             return ESP_FAIL;
         }
 
-        size_t used = 0;
         cJSON *segment = NULL;
         cJSON_ArrayForEach(segment, segments_json) {
             rgb_t color = {255, 255, 255};
@@ -382,11 +383,6 @@ static esp_err_t text_handler(httpd_req_t *req) {
                 return httpd_resp_send_err(
                     req, HTTPD_400_BAD_REQUEST, "Segment text must not be empty"
                 );
-            }
-            if (part_len > sizeof(text) - 1 - used) {
-                cJSON_Delete(root);
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Text length exceeds 64 characters limit");
-                return ESP_FAIL;
             }
             cJSON *segment_color_json = cJSON_GetObjectItemCaseSensitive(segment, "color");
             if (segment_color_json != NULL) {
@@ -410,24 +406,13 @@ static esp_err_t text_handler(httpd_req_t *req) {
                 };
             }
             segments[segments_count].color = color;
-            segments[segments_count].offset = used;
-            segments[segments_count].length = part_len;
-            memcpy(text + used, part, part_len);
-            used += part_len;
-            text[used] = '\0';
+            segments[segments_count].text = part;
             segments_count++;
         }
     }
 
-    if (strlen(text) == 0) {
-        cJSON_Delete(root);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No text provided");
-        return ESP_FAIL;
-    }
 
     text_display_config_t config = {
-        .text = text,
-        .color = color,
         .speed_ms = speed_ms,
         .segment_count = segments_count,
         .segments = segments,
@@ -435,14 +420,20 @@ static esp_err_t text_handler(httpd_req_t *req) {
     };
 
     esp_err_t err = s_text_handler(&config);
+    ESP_LOGD(TAG, "HTTP minimum free stack: %u bytes",
+         (unsigned)uxTaskGetStackHighWaterMark(NULL));
     cJSON_Delete(root);
+    if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_SIZE) {
+        return httpd_resp_send_err(
+            req, HTTPD_400_BAD_REQUEST, "Invalid text configuration"
+        );
+    }
     if (err != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to display text");
         return ESP_FAIL;
     }
 
-    httpd_resp_sendstr(req, "OK");
-    return ESP_OK;
+    return httpd_resp_sendstr(req, "OK");
 }
 
 static esp_err_t demo_animation_handler(httpd_req_t *req) {
@@ -715,6 +706,93 @@ static esp_err_t wifi_clear_handler(httpd_req_t *req) {
     return response_err;
 }
 
+static esp_err_t fill_color_handler(httpd_req_t *req) {
+    if (req->content_len == 0 || req->content_len > COLOR_BODY_MAX_LEN) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON length");
+        return ESP_FAIL;
+    }
+
+    size_t received_total = 0;
+
+    while (received_total < req->content_len) {
+        int received = httpd_req_recv(
+            req,
+            s_fill_color_json_buffer + received_total,
+            req->content_len - received_total
+        );
+
+        if (received == HTTPD_SOCK_ERR_TIMEOUT) {
+            httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "Request timeout");
+            return ESP_FAIL;
+        }
+
+        if (received <= 0) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to receive body");
+            return ESP_FAIL;
+        }
+
+        received_total += received;
+    }
+
+    // Null-terminate the string
+    s_fill_color_json_buffer[received_total] = '\0';
+    rgb_t received_color;
+
+    cJSON *root = cJSON_Parse(s_fill_color_json_buffer);
+    if (root == NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+        return ESP_FAIL;
+    }
+
+    cJSON *r_json = cJSON_GetObjectItemCaseSensitive(root, "r");
+    if (r_json == NULL || !cJSON_IsNumber(r_json)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing r");
+        return ESP_FAIL;
+    }
+    if (r_json->valuedouble < 0 || r_json->valuedouble > 255) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "r has value out of 0-255 range");
+        return ESP_FAIL;
+    }
+    received_color.r = (uint8_t)r_json->valueint;
+
+    cJSON *g_json = cJSON_GetObjectItemCaseSensitive(root, "g");
+    if (g_json == NULL || !cJSON_IsNumber(g_json)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing g");
+        return ESP_FAIL;
+    }
+    if (g_json->valuedouble < 0 || g_json->valuedouble > 255) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "g has value out of 0-255 range");
+        return ESP_FAIL;
+    }
+    received_color.g = (uint8_t)g_json->valueint;
+
+    cJSON *b_json = cJSON_GetObjectItemCaseSensitive(root, "b");
+    if (b_json == NULL || !cJSON_IsNumber(b_json)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing b");
+        return ESP_FAIL;
+    }
+    if (b_json->valuedouble < 0 || b_json->valuedouble > 255) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "b has value out of 0-255 range");
+        return ESP_FAIL;
+    }
+    received_color.b = (uint8_t)b_json->valueint;
+
+    esp_err_t handler_err = s_fill_color_handler(received_color);
+    cJSON_Delete(root);
+    if (handler_err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to fill color");
+        return ESP_FAIL;
+    }
+
+    return httpd_resp_sendstr(req, "OK");
+}
+
 static const httpd_uri_t index_uri = {
     .uri = "/",
     .method = HTTP_GET,
@@ -833,6 +911,12 @@ static const httpd_uri_t clear_wifi_uri = {
     .handler = wifi_clear_handler,
     .user_ctx = NULL
 };
+static const httpd_uri_t fill_color_uri = {
+    .uri = "/fill",
+    .method = HTTP_POST,
+    .handler = fill_color_handler,
+    .user_ctx = NULL
+};
 
 static const httpd_uri_t *const s_routes[] = {
     &health_check_uri,
@@ -851,7 +935,8 @@ static const httpd_uri_t *const s_routes[] = {
     &demo_enable_uri,
     &post_wifi_uri,
     &get_wifi_uri,
-    &clear_wifi_uri
+    &clear_wifi_uri,
+    &fill_color_uri
 };
 
 esp_err_t http_server_app_start(
@@ -866,7 +951,8 @@ esp_err_t http_server_app_start(
     http_wifi_connect_handler_t wifi_connect_handler,
     http_wifi_get_status_handler_t wifi_get_status_handler,
     http_wifi_clear_handler_t wifi_clear_handler,
-    http_wifi_switch_to_ap_handler_t wifi_switch_to_ap_handler
+    http_wifi_switch_to_ap_handler_t wifi_switch_to_ap_handler,
+    http_fill_color_handler_t fill_color_handler
 ) {
     if (frame_handler == NULL) {
         ESP_LOGE(TAG, "Frame handler cannot be NULL");
@@ -908,6 +994,10 @@ esp_err_t http_server_app_start(
         ESP_LOGE(TAG, "WiFi switch to ap handler cannot be NULL");
         return ESP_ERR_INVALID_ARG;
     }
+    if (fill_color_handler == NULL) {
+        ESP_LOGE(TAG, "Fill color handler cannot be NULL");
+        return ESP_ERR_INVALID_ARG;
+    }
     s_frame_size_bytes = display_height * display_width * 3;
     s_width = display_width;
     s_height = display_height;
@@ -921,12 +1011,14 @@ esp_err_t http_server_app_start(
     s_wifi_get_status_handler = wifi_get_status_handler;
     s_wifi_clear_handler = wifi_clear_handler;
     s_wifi_switch_to_ap_handler = wifi_switch_to_ap_handler;
+    s_fill_color_handler = fill_color_handler;
     if (s_server != NULL) {
         return ESP_OK;
     }
     
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = sizeof(s_routes) / sizeof(s_routes[0]);
+    config.stack_size = 8192;
     
     ESP_RETURN_ON_ERROR(httpd_start(&s_server, &config), TAG, "Failed to start HTTP server");
 

@@ -24,6 +24,7 @@ typedef esp_err_t (*http_wifi_connect_handler_t)(const char *ssid, const char *p
 typedef esp_err_t (*http_wifi_get_status_handler_t)(wifi_app_status_t *out_status);
 typedef esp_err_t (*http_wifi_clear_handler_t)(void);
 typedef esp_err_t (*http_wifi_switch_to_ap_handler_t)(void);
+typedef esp_err_t (*http_fill_color_handler_t)(rgb_t color);
 
 
 esp_err_t http_server_app_start(
@@ -38,5 +39,6 @@ esp_err_t http_server_app_start(
     http_wifi_connect_handler_t wifi_connect_handler,
     http_wifi_get_status_handler_t wifi_get_status_handler,
     http_wifi_clear_handler_t wifi_clear_handler,
-    http_wifi_switch_to_ap_handler_t wifi_switch_to_ap_handler
+    http_wifi_switch_to_ap_handler_t wifi_switch_to_ap_handler,
+    http_fill_color_handler_t fill_color_handler
 );

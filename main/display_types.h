@@ -5,21 +5,33 @@
 #include <stddef.h>
 #include "esp_err.h"
 #include "graphics_types.h"
+#include "text_config.h"
+
+typedef struct {
+    const char *text;
+    rgb_t color;
+} text_segment_t;
+
+typedef struct {
+    const text_segment_t *segments;
+    size_t segment_count;
+    uint32_t speed_ms;
+    bool continuous;
+} text_display_config_t;
 
 typedef struct {
     size_t offset;
     size_t length;
     rgb_t color;
-} text_segment_t;
+} text_message_segment_t;
 
 typedef struct {
-    const char *text;
-    const text_segment_t *segments;
+    char text[TEXT_MAX_CHARS + 1];
+    text_message_segment_t segments[TEXT_MAX_SEGMENTS];
     size_t segment_count;
-    rgb_t color;
     uint32_t speed_ms;
     bool continuous;
-} text_display_config_t;
+} text_message_t;
 
 typedef esp_err_t (*animation_get_frame_t)(
     uint16_t frame_index,

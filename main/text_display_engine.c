@@ -9,17 +9,15 @@
 #include "text_display_engine.h"
 #include <string.h>
 #include <stddef.h>
+#include "text_config.h"
 
 #define RED ((rgb_t){255, 0, 0})
 #define OFF ((rgb_t){0, 0, 0})
-#define TEXT_MAX_CHARS 64
-#define TEXT_IMAGE_WIDTH_MAX 512
 #define TEXT_IMAGE_HEIGHT_MAX 32
 #define FONT_WIDTH 5
 #define FONT_HEIGHT 7
 #define FONT_SPACING 1
 #define TEXT_VIEWPORT_PIXELS_MAX (32 * 32)
-#define TEXT_MAX_SEGMENTS 16
 
 static const char *TAG = "TEXT_DISPLAY_ENGINE";
 
@@ -28,10 +26,9 @@ static uint16_t s_viewport_height;
 static uint16_t s_text_padding_x;
 static uint16_t s_text_image_width;
 static char s_text[TEXT_MAX_CHARS + 1];
-static rgb_t s_text_color;
 static uint32_t s_frame_duration_ms;
 static rgb_t s_viewport_pixels[TEXT_VIEWPORT_PIXELS_MAX];
-static text_segment_t s_segments[TEXT_MAX_SEGMENTS];
+static text_message_segment_t s_segments[TEXT_MAX_SEGMENTS];
 static size_t s_segment_count = 0;
 static bool s_continuous;
 
@@ -41,7 +38,7 @@ static uint16_t s_scroll_x = 0;
 static bool s_stop_requested = false;
 static text_frame_renderer_t s_render_frame = NULL;
 
-static esp_err_t get_segment(size_t text_index, text_segment_t *out_segment) {
+static esp_err_t get_segment(size_t text_index, text_message_segment_t *out_segment) {
     if (out_segment == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -76,16 +73,12 @@ static esp_err_t build_viewport_pixels() {
             continue;
         }
         rgb_t color;
-        if (s_segment_count > 0) {
-            text_segment_t segment = {0};
-            esp_err_t err = get_segment(char_index, &segment);
-            if (err == ESP_OK) {
-                color = segment.color;
-            } else {
-                return err;
-            }
+        text_message_segment_t segment = {0};
+        esp_err_t err = get_segment(char_index, &segment);
+        if (err == ESP_OK) {
+            color = segment.color;
         } else {
-            color = s_text_color;
+            return err;
         }
         char character = s_text[char_index];
         const font_5x7_glyph_t *glyph = font_5x7_get_glyph(character);
@@ -163,7 +156,7 @@ static void text_task(void *arg) {
     vTaskDelete(NULL);
 }
 
-esp_err_t text_display_start(const text_display_config_t *config, text_frame_renderer_t render_frame) {
+esp_err_t text_display_start(const text_message_t *config, text_frame_renderer_t render_frame) {
     if (render_frame == NULL) {
         ESP_LOGE(TAG, "Render frame function cannot be NULL");
         return ESP_ERR_INVALID_ARG;
@@ -176,12 +169,8 @@ esp_err_t text_display_start(const text_display_config_t *config, text_frame_ren
         ESP_LOGE(TAG, "Text display config is NULL");
         return ESP_ERR_INVALID_ARG;
     }
-    if (config->text == NULL) {
-        ESP_LOGE(TAG, "Text is NULL");
-        return ESP_ERR_INVALID_ARG;
-    }
     if (config->segment_count > TEXT_MAX_SEGMENTS ||
-        (config->segment_count > 0 && config->segments == NULL)) {
+        config->segment_count == 0) {
         return ESP_ERR_INVALID_ARG;
     }
     s_continuous = config->continuous;
@@ -193,7 +182,6 @@ esp_err_t text_display_start(const text_display_config_t *config, text_frame_ren
     s_segment_count = config->segment_count;
     memcpy(s_segments, config->segments,
        config->segment_count * sizeof(s_segments[0]));
-    s_text_color = config->color;
     if (config->speed_ms != 0) {
         s_frame_duration_ms = config->speed_ms;
     } else {
@@ -203,10 +191,6 @@ esp_err_t text_display_start(const text_display_config_t *config, text_frame_ren
     s_scroll_x = 0;
     s_render_frame = render_frame;
     s_text_image_width = s_text_padding_x + strlen(s_text) * (FONT_5X7_WIDTH + FONT_SPACING) + s_text_padding_x;
-    if (s_text_image_width > TEXT_IMAGE_WIDTH_MAX) {
-        ESP_LOGW(TAG, "Text image width exceeds maximum size");
-        return ESP_ERR_INVALID_SIZE;
-    }
     BaseType_t task_created = xTaskCreate(text_task, "text_task", 4096, NULL, 5, &s_task_handle);
     if (task_created != pdPASS) {
         return ESP_ERR_NO_MEM;
@@ -249,10 +233,6 @@ bool text_display_is_running() {
 esp_err_t text_display_init(uint16_t display_width, uint16_t display_height) {
     if (display_height > TEXT_IMAGE_HEIGHT_MAX) {
         ESP_LOGE(TAG, "Display height exceeds maximum");
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (display_width > TEXT_IMAGE_WIDTH_MAX) {
-        ESP_LOGE(TAG, "Display width exceeds maximum");
         return ESP_ERR_INVALID_ARG;
     }
     if (display_width * display_height > TEXT_VIEWPORT_PIXELS_MAX) {

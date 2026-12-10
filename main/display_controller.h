@@ -12,6 +12,7 @@ typedef enum {
     DISPLAY_MODE_FRAME,
     DISPLAY_MODE_TEXT,
     DISPLAY_MODE_ANIMATION,
+    DISPLAY_MODE_COLOR_FILL,
 } display_mode_t;
 
 esp_err_t display_controller_init(uint16_t width, uint16_t height);
@@ -31,3 +32,4 @@ esp_err_t display_controller_display_animation(
     uint32_t frame_duration_ms,
     bool loop
 );
+esp_err_t display_controller_display_color(rgb_t color);

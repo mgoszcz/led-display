@@ -11,7 +11,7 @@ bool text_display_is_running(void);
 typedef esp_err_t (*text_frame_renderer_t)(const led_matrix_image_t *frame);
 
 esp_err_t text_display_start(
-    const text_display_config_t *config,
+    const text_message_t *config,
     text_frame_renderer_t render_frame
 );
 

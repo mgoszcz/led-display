@@ -9,6 +9,7 @@
 #include "animations.h"
 #include "display_config.h"
 #include "uploaded_animation_store.h"
+#include "text_message_builder.h"
 
 
 static const char *TAG = "DISPLAY_CONTROLLER";
@@ -196,6 +197,12 @@ esp_err_t display_controller_set_brightness(int brightness) {
 }
 
 esp_err_t display_controller_display_text(const text_display_config_t *config) {
+    text_message_t text_message;
+    esp_err_t build_err = text_message_builder_build(config, &text_message);
+    if (build_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to build text message: %s", esp_err_to_name(build_err));
+        return build_err;
+    }
     if (text_display_is_running()) {
         ESP_LOGW(TAG, "Text display task is already running. Stopping it first.");
         esp_err_t err = text_display_stop();
@@ -209,7 +216,7 @@ esp_err_t display_controller_display_text(const text_display_config_t *config) {
         ESP_LOGE(TAG, "Failed to set display mode: %s", esp_err_to_name(display_mode_err));
         return display_mode_err;
     }
-    esp_err_t ret = text_display_start(config, display_controller_render_image);
+    esp_err_t ret = text_display_start(&text_message, display_controller_render_image);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start text display: %s", esp_err_to_name(ret));
         return ret;
@@ -283,4 +290,23 @@ esp_err_t display_controller_display_animation(
         return ret;
     }
     return ESP_OK;
+}
+
+esp_err_t display_controller_display_color(rgb_t color) {
+    esp_err_t display_mode_err = display_controller_set_mode(DISPLAY_MODE_COLOR_FILL);
+    if (display_mode_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set display mode: %s", esp_err_to_name(display_mode_err));
+        return display_mode_err;
+    }
+    esp_err_t ret = display_controller_lock();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to lock display controller: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    esp_err_t fb_fill_err = framebuffer_fill(&fb, color);
+    if (fb_fill_err == ESP_OK) {
+        fb_fill_err = led_matrix_render_framebuffer(&fb);
+    }
+    esp_err_t unlock_err = display_controller_unlock();
+    return fb_fill_err != ESP_OK ? fb_fill_err : unlock_err;
 }
