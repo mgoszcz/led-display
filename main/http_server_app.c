@@ -27,6 +27,7 @@ static http_wifi_get_status_handler_t s_wifi_get_status_handler = NULL;
 static http_wifi_clear_handler_t s_wifi_clear_handler = NULL;
 static http_wifi_switch_to_ap_handler_t s_wifi_switch_to_ap_handler = NULL;
 static http_fill_color_handler_t s_fill_color_handler = NULL;
+static http_display_disable_handler_t s_display_disable_handler = NULL;
 static uint32_t s_frame_size_bytes;
 static uint16_t s_width;
 static uint16_t s_height;
@@ -793,6 +794,16 @@ static esp_err_t fill_color_handler(httpd_req_t *req) {
     return httpd_resp_sendstr(req, "OK");
 }
 
+static esp_err_t disable_display_handler(httpd_req_t *req) {
+    esp_err_t err = s_display_disable_handler();
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to disable display");
+        return ESP_FAIL;
+    }
+
+    return httpd_resp_sendstr(req, "OK");
+}
+
 static const httpd_uri_t index_uri = {
     .uri = "/",
     .method = HTTP_GET,
@@ -918,6 +929,13 @@ static const httpd_uri_t fill_color_uri = {
     .user_ctx = NULL
 };
 
+static const httpd_uri_t disable_display_uri = {
+    .uri = "/sleep",
+    .method = HTTP_POST,
+    .handler = disable_display_handler,
+    .user_ctx = NULL
+};
+
 static const httpd_uri_t *const s_routes[] = {
     &health_check_uri,
     &frame_draw_uri,
@@ -936,7 +954,8 @@ static const httpd_uri_t *const s_routes[] = {
     &post_wifi_uri,
     &get_wifi_uri,
     &clear_wifi_uri,
-    &fill_color_uri
+    &fill_color_uri,
+    &disable_display_uri
 };
 
 esp_err_t http_server_app_start(
@@ -952,7 +971,8 @@ esp_err_t http_server_app_start(
     http_wifi_get_status_handler_t wifi_get_status_handler,
     http_wifi_clear_handler_t wifi_clear_handler,
     http_wifi_switch_to_ap_handler_t wifi_switch_to_ap_handler,
-    http_fill_color_handler_t fill_color_handler
+    http_fill_color_handler_t fill_color_handler,
+    http_display_disable_handler_t display_disable_handler
 ) {
     if (frame_handler == NULL) {
         ESP_LOGE(TAG, "Frame handler cannot be NULL");
@@ -998,6 +1018,10 @@ esp_err_t http_server_app_start(
         ESP_LOGE(TAG, "Fill color handler cannot be NULL");
         return ESP_ERR_INVALID_ARG;
     }
+    if (display_disable_handler == NULL) {
+        ESP_LOGE(TAG, "Disable display handler cannot be NULL");
+        return ESP_ERR_INVALID_ARG;
+    }
     s_frame_size_bytes = display_height * display_width * 3;
     s_width = display_width;
     s_height = display_height;
@@ -1012,6 +1036,7 @@ esp_err_t http_server_app_start(
     s_wifi_clear_handler = wifi_clear_handler;
     s_wifi_switch_to_ap_handler = wifi_switch_to_ap_handler;
     s_fill_color_handler = fill_color_handler;
+    s_display_disable_handler = display_disable_handler;
     if (s_server != NULL) {
         return ESP_OK;
     }

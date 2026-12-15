@@ -310,3 +310,23 @@ esp_err_t display_controller_display_color(rgb_t color) {
     esp_err_t unlock_err = display_controller_unlock();
     return fb_fill_err != ESP_OK ? fb_fill_err : unlock_err;
 }
+
+esp_err_t display_controller_disable_display(void) {
+    esp_err_t display_mode_err = display_controller_set_mode(DISPLAY_MODE_DISABLED);
+    if (display_mode_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set display mode: %s", esp_err_to_name(display_mode_err));
+        return display_mode_err;
+    }
+    esp_err_t ret = display_controller_lock();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to lock display controller: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    rgb_t color = {0, 0, 0};
+    esp_err_t fb_fill_err = framebuffer_fill(&fb, color);
+    if (fb_fill_err == ESP_OK) {
+        fb_fill_err = led_matrix_render_framebuffer(&fb);
+    }
+    esp_err_t unlock_err = display_controller_unlock();
+    return fb_fill_err != ESP_OK ? fb_fill_err : unlock_err;
+}

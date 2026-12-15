@@ -1123,6 +1123,34 @@ textInput.addEventListener("keydown", (event) => {
 brightnessInput.addEventListener("input", updateBrightnessValue);
 brightnessInput.addEventListener("change", sendBrightness);
 
+async function sendDisplayCommand(button, path, payload, successMessage) {
+  button.disabled = true;
+  try {
+    const options = { method: "POST" };
+    if (payload !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(payload);
+    }
+    const response = await fetch(path, options);
+    const message = await response.text();
+    if (!response.ok) throw new Error(`${response.status} ${message}`);
+    setStatus(successMessage, "ok");
+  } catch (error) {
+    setStatus(`Display request failed: ${error.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.getElementById("fillButton").addEventListener("click", (event) => {
+  sendDisplayCommand(event.currentTarget, "/fill",
+    hexToRgb(document.getElementById("fillColorInput").value), "Solid color displayed.");
+});
+
+document.getElementById("sleepButton").addEventListener("click", (event) => {
+  sendDisplayCommand(event.currentTarget, "/sleep", undefined, "Display turned off.");
+});
+
 function setupViews() {
   const groups = document.querySelectorAll(".toolbar-group");
   groups[0].dataset.views = "text";
@@ -1314,11 +1342,13 @@ function showView() {
   stopAnimationPreview();
   clearSelection();
   const requested = location.hash.replace(/^#\//, "") || "home";
-  currentView = ["frame", "text", "animation", "demo", "settings"].includes(requested) ? requested : "home";
+  currentView = ["frame", "text", "animation", "demo", "fill", "settings"].includes(requested) ? requested : "home";
   pixels = currentView === "frame" ? framePixels : animationFrames[activeFrameIndex];
   document.getElementById("homeView").hidden = currentView !== "home";
   document.getElementById("backButton").hidden = currentView === "home";
+  document.querySelector(".view-heading").hidden = currentView === "home";
   document.getElementById("viewTitle").textContent = currentView[0].toUpperCase() + currentView.slice(1);
+  if (currentView === "fill") document.getElementById("viewTitle").textContent = "Solid color";
   document.querySelector(".toolbar").hidden = currentView === "home";
   for (const group of document.querySelectorAll("[data-views]")) {
     group.hidden = !group.dataset.views.split(" ").includes(currentView);

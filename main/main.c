@@ -100,6 +100,10 @@ static esp_err_t color_fill_handler(rgb_t color) {
     return display_controller_display_color(color);
 }
 
+static esp_err_t display_disable_handler(void) {
+    return display_controller_disable_display();
+}
+
 void app_main(void)
 {
     const led_matrix_image_t *heart_image = NULL;
@@ -125,7 +129,8 @@ void app_main(void)
         wifi_get_status_handler,
         wifi_clear_data_handler,
         wifi_switch_to_ap_handler,
-        color_fill_handler
+        color_fill_handler,
+        display_disable_handler
     ));
     ESP_ERROR_CHECK(esp_mdns_discovery_start());
     
